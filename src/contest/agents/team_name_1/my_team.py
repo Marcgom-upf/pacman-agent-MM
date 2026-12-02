@@ -68,6 +68,40 @@ class ReflexCaptureAgent(CaptureAgent):
     def register_initial_state(self, game_state):
         self.start = game_state.get_agent_position(self.index)
         CaptureAgent.register_initial_state(self, game_state)
+        self.walls = game_state.get_walls()
+        my_x = self.walls.width // 2 - 1 if self.red else self.walls.width // 2
+        self.home_border = [(my_x, y) for y in range(self.walls.height) if not self.walls[my_x][y]]
+        #self.entries
+
+    #Our own helpers
+    def get_enemies(self, state):
+        return [state.get_agent_state(i) for i in self.get_opponents(state)]
+    
+    def active_ghosts(self, state):
+        """Positions of the ghosts that we can see that they are not scared"""
+        enemies = self.get_enemies(state)
+        return [e.get_position() for e in enemies if not e.is_pacman and e.get_position() is not None and e.scared_timer == 0]
+
+    def invaders(self, state):
+        """Positions of the rival pacmans that are in our side"""
+        enemies = self.get_enemies(state)
+        return [e.get_position() for e in enemies if e.is_pacman and e.get_position() is not None] 
+    
+    def invaders_somewhere(self, state):
+        """Boolean to know when some rival is in our side"""
+        enemies = self.get_enemies(state)
+        return any(e.is_pacman for e in enemies)
+
+    def dist_to_home(self, pos):
+        """Distance to the nearest home_border position"""
+        return min(self.get_maze_distance(pos, b) for b in self.home_border)
+
+    def was_eaten(self, i, before, after):
+        """Boolean to know when an agent was eaten"""
+        start_i = before.get_initial_agent_position(i)
+        pos_before = before.get_agent_state(i).get_position()
+        pos_after = after.get_agent_state(i).get_position()
+        return pos_before is not None and pos_before != start_i and pos_after == start_i
 
     def choose_action(self, game_state):
         """
