@@ -178,24 +178,26 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
     """
     MAX_TRAPPED_TURNS = 10
     DEFEND_TURNS_LEFT = 50
+    GHOST_DANGER_RADIUS = 5
     def __init__(self, index, time_for_computing=.1):
         super().__init__(index, time_for_computing)
         self.trapped = False
         self.trapped_turns = 0
+        self.target_capsule = None
 
     def choose_action(self, game_state):
         self.trapped = self.is_trapped(game_state)
+        self.update_capsule_target(game_state)
         return super().choose_action(game_state)
 
     def is_trapped(self, game_state):
+        """This function is a boolean to know if we're trapped using the macro MAX_TRAPPED_TURNS and DEFEND_TURNS_LEFT"""
         my_state = game_state.get_agent_state(self.index)
-
         if not my_state.is_pacman:
             self.trapped_turns = 0
             return False
-        enemies = [game_state.get_agent_state(i) for i in self.get_opponents(game_state)]
-        ghosts = [nearest_point(e.get_position()) for e in enemies if not e.is_pacman and e.get_position() is not None and e.scared_timer == 0] # nearest_point because we'll use the position for walls and we need int
-        
+
+        ghosts = [nearest_point(g) for g in self.active_ghosts(game_state)] # nearest_point because we'll use the position for walls and we need int
         if not ghosts:
             self.trapped_turns = 0
             return False
@@ -205,11 +207,10 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         for gx, gy in ghosts:
             dangerous.add((gx, gy))
             for near_x, near_y in ((gx + 1, gy), (gx - 1, gy), (gx, gy + 1), (gx, gy - 1)):
-                if not walls[near_x][near_y]:
+                if not self.walls[near_x][near_y]:
                     dangerous.add((near_x, near_y))
 
-        mid_x = (walls.width // 2) - 1 if self.red else (walls.width // 2)
-        home_positions = set([(mid_x, y) for y in range(walls.height) if not walls[mid_x][y]]) #frontier with enemy
+        home_positions = set(self.home_border) #frontier with enemy
         capsules = set(self.get_capsules(game_state)) 
         food = set(self.get_food(game_state).as_list())
 
@@ -229,7 +230,7 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
             
             x, y = cell
             for near_cell in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if near_cell not in visited and not walls[near_cell[0]][near_cell[1]] and near_cell not in dangerous:
+                if near_cell not in visited and not self.walls[near_cell[0]][near_cell[1]] and near_cell not in dangerous:
                     visited.add(near_cell)
                     queue.append(near_cell)
 
@@ -244,6 +245,25 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         if self.trapped_turns > self.MAX_TRAPPED_TURNS:
             return True
         return False
+
+    def update_capsule_target(self, game_state):
+        """Function to decide if we should run to a capsule and to which one """
+        self.target_capsule = None
+        my_pos = game_state.get_agent_state(self.index).get_position()
+        active_ghosts = self.active_ghosts(game_state)
+        capsules = self.get_capsules(game_state)
+
+        if not active_ghosts or capsules:
+            return
+
+        def dist_to_capsule(capsule):
+            return self.get_maze_distance(my_pos, capsule)
+
+        dist_to_near_ghost = min(self.get_maze_distance(my_pos, g) for g in active_ghosts)
+        if dist_to_near_ghost <= self.GHOST_DANGER_RADIUS:
+            reachable_c = [c for c in capsules if dist_to_capsule(c) < min(self.get_maze_distance(g, c) g for g in active_ghosts)]
+            if reachable_c:
+                self.target_capsule = min(reachable_c, key=dist_to_capsule)
 
     def get_features(self, game_state, action):
         features = util.Counter()
