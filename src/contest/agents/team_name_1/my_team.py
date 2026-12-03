@@ -273,43 +273,43 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         if action == Directions.STOP:
                 features['stop'] = 1 
         if self.trapped:
-            return self.suicide_features(features, game_state, succesor, action)
+            return self.suicide_features(features, game_state, successor, action)
         
         my_state = game_state.get_agent_state(self.index)
         new_pos = successor.get_agent_state(self.index).get_position()
         dist_to_home = self.dist_to_home(new_pos)
         
-        self.deposit_features(features, game_state, succesor)
-        ghost_blocks_home = self.ghost_features(features, game_state, succesor, new_pos, dist_to_home)
-        self.capsule_features(features, game_state, succesor, new_pos)
-        self.food_or_home_features(features, game_state, succesor, my_state, new_pos, dist_to_home, ghost_blocks_home)
+        self.deposit_features(features, game_state, successor)
+        ghost_blocks_home = self.ghost_features(features, game_state, successor, new_pos, dist_to_home)
+        self.capsule_features(features, game_state, successor, new_pos)
+        self.food_or_home_features(features, game_state, successor, my_state, new_pos, dist_to_home, ghost_blocks_home)
                            
         return features
         
-    def suicide_features(self, features, game_state, succesor, action):
+    def suicide_features(self, features, game_state, successor, action):
         """We use was_eaten to evaluate whether we've been eated or not, and since suicide has negative weight we reward the position near to ghosts in order to get killed"""
-        new_pos = succesor.get_agent_state(self.index).get_position()
-        if self.was_eaten(self.index, game_state, succesor):
+        new_pos = successor.get_agent_state(self.index).get_position()
+        if self.was_eaten(self.index, game_state, successor):
             features['suicide'] = 0
         else:
-            ghosts = self.active_ghosts(succesor)
+            ghosts = self.active_ghosts(successor)
             if ghosts:
                 features['suicide'] = min(self.get_maze_distance(new_pos, g) g for g in ghosts)                   
         return features
 
-    def deposit_features(self, features, game_state, succesor):
+    def deposit_features(self, features, game_state, successor):
         """We reward the positions in which a deposit has been finished"""
         my_state = game_state.get_agent_state(self.index)
         new = successor.get_agent_state(self.index)
         deposit = 1 if new.num_carrying < my_state.num_carrying else 0 #when in the current state, I carry some pelets, and in the new one I have less, it is because I deposited
 
         # we were eaten, not depositing
-        if self.was_eaten(self.index, game_state, succesor):
+        if self.was_eaten(self.index, game_state, successor):
             deposit = 0
         
         features['deposit'] = deposit
 
-    def ghost_features(self, features, game_state, succesor, new_pos, dist_to_home):
+    def ghost_features(self, features, game_state, successor, new_pos, dist_to_home):
         """We reward chasing the ghost when it's scared and discourage to get close to it when it's not scared"""
         features['ghost_scared_grade'] = 0
         features['dangerous_ghost_dist'] = 0
@@ -348,8 +348,8 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         if len(self.get_capsules(successor)) < len(self.get_capsules(game_state)):
             features['eat_capsule'] = 1
 
-    def food_or_home_features(self, features, game_state, succesor, my_state, new_pos, dist_to_home, ghost_blocks_home):
-        """ """
+    def food_or_home_features(self, features, game_state, successor, my_state, new_pos, dist_to_home, ghost_blocks_home):
+        """Reward going home after collecting 3 pellets, eating food and the distance to the food"""
         food_list = self.get_food(successor).as_list()
         if (my_state.num_carrying >= 3 and not ghost_blocks_home) or features['deposit']:
             #if we have 3 food, return home to deposit
@@ -400,11 +400,8 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
         return super().choose_action(game_state)
 
     def update_patrol(self, game_state):
-
-        walls = game_state.get_walls()
-        mid_x = (walls.width // 2) - 1 if self.red else (walls.width // 2)
-        frontier = [(mid_x, y) for y in range(walls.height) if not walls[mid_x][y]]
-        base_food = (game_state.get_red_food() if self.red else game_state.get_blue_food()).as_list()
+        frontier = self.home_border
+        base_food = get_food_you_are_defending(game_state).as_list()
         
         #Calculate what area has more food density
         def food_concentration(point):
@@ -426,10 +423,7 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
 
     def update_eaten_food(self, game_state):
         my_pos = game_state.get_agent_position(self.index)
-        enemies = [game_state.get_agent_state(i) for i in self.get_opponents(game_state)]
-        invaders_somewhere = [e for e in enemies if e.is_pacman]
-
-        if not invaders_somewhere:
+        if not self.invaders_somewhere(game_state):
             self.last_eaten_food = None
             return
         
@@ -460,15 +454,14 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
         if my_state.is_pacman: features['on_defense'] = 0
 
         # Computes distance to invaders we can see
-        enemies = [successor.get_agent_state(i) for i in self.get_opponents(successor)]
-        invaders_somewhere = [e for e in enemies if e.is_pacman]
-        invaders = [i for i in invaders_somewhere if i.get_position() is not None]
+        invaders = self.invaders(successor)
+        invaders_somewhere = self.invaders_somewhere(successor)
         features['num_invaders'] = len(invaders)
         
         my_capsules = self.get_capsules_you_are_defending(game_state)
-        scared = True if (game_state.get_agent_state(self.index).scared_timer > 0) else False
+        scared = game_state.get_agent_state(self.index).scared_timer > 0
         if invaders:
-            dists = [self.get_maze_distance(my_pos, i.get_position()) for i in invaders]
+            dists = [self.get_maze_distance(my_pos, i) for i in invaders]
             if scared:
                 if min(dists) <= 1:
                     features['scared_too_close'] = 1
@@ -485,7 +478,7 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
         elif self.patrol_target is not None:
             features['patrol_distance'] = self.get_maze_distance(my_pos, self.patrol_target)
 
-        if scared and my_pos == self.start and not game_state.get_agent_position(self.index) == self.start:
+        if scared and self.was_eaten(self.index, game_state, successor):
             features['death_distance'] = 1
 
         if action == Directions.STOP: features['stop'] = 1
