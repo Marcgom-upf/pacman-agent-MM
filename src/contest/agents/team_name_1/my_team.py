@@ -71,8 +71,10 @@ class ReflexCaptureAgent(CaptureAgent):
         self.walls = game_state.get_walls()
         my_x = self.walls.width // 2 - 1 if self.red else self.walls.width // 2
         self.home_border = [(my_x, y) for y in range(self.walls.height) if not self.walls[my_x][y]]
-        #self.entries
-
+        #entries of the enemy border that we can step into
+        enemy_x = my_x + 1 if self.red else my_x - 1
+        self.entries = [(enemy_x, y) for y in range(self.walls.height) if not self.walls[enemy_x][y] and not self.walls[my_x][y]]
+ 
     #Our own helpers
     def get_enemies(self, state):
         return [state.get_agent_state(i) for i in self.get_opponents(state)]
@@ -179,16 +181,58 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
     MAX_TRAPPED_TURNS = 10
     DEFEND_TURNS_LEFT = 50
     GHOST_DANGER_RADIUS = 5
+    BLOCK_PATIENCE = 3
+    ENTRY_COMMIT = 15
+
     def __init__(self, index, time_for_computing=.1):
         super().__init__(index, time_for_computing)
         self.trapped = False
         self.trapped_turns = 0
         self.target_capsule = None
+        self.blocked_turns = 0
+        self.entry = None
+        self.entry_turns = 0
 
     def choose_action(self, game_state):
         self.trapped = self.is_trapped(game_state)
         self.update_capsule_target(game_state)
+        self.update_entry(game_state)
         return super().choose_action(game_state)
+
+    def update_entry(self, game_state):
+        """When an enemy block us all the time, we pick the entry where we get first"""
+        my_state = game_state.get_agent_state(self.index)
+        my_pos = my_state.get_position()
+        ghosts = self.active_ghosts(game_state)
+
+        if my_state.is_pacman or not ghosts:
+            self.blocked_turns = 0
+            self.entry = None
+            self.entry_turns = 0
+            return
+
+        def margin(e): 
+            """Compute the number of turns of advantage that our agent has for reaching the entry"""
+            return min(self.get_maze_distance(g, e) for g in ghosts) - self.get_maze_distance(my_pos, e)
+        
+        near_border = self.dist_to_home(my_pos) <= 2 #Am I near to the border?
+        ghost_close = any(self.get_maze_distance(my_pos, g) <= self.GHOST_DANGER_RADIUS for g in ghosts)
+        if near_border and ghost_close: #I'm blocked
+            self.blocked_turns += 1
+        else:
+            self.blocked_turns = 0
+
+        if self.entry:
+            self.entry_turns += 1
+            if self.entry_turns > self.ENTRY_COMMIT or margin(self.entry) <= 0:
+                self.entry = None
+            else:
+                return
+        if self.blocked_turns >= self.BLOCK_PATIENCE:
+            best = max(self.entries, key=margin)
+            if margin(best) > 0:
+                self.entry = best
+                self.entry_turns = 0
 
     def is_trapped(self, game_state):
         """This function is a boolean to know if we're trapped using the macro MAX_TRAPPED_TURNS and DEFEND_TURNS_LEFT"""
@@ -268,7 +312,7 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         """We've split the computation of some of the features into other functions to make the code more clear and modular"""
         features = util.Counter()
         successor = self.get_successor(game_state, action)
-        
+        if action == Directions.STOP: features['stop'] = 1
         if self.trapped:
             return self.suicide_features(features, game_state, successor, action)
         
@@ -279,6 +323,7 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         self.deposit_features(features, game_state, successor)
         ghost_blocks_home = self.ghost_features(features, game_state, successor, new_pos, dist_to_home)
         self.capsule_features(features, game_state, successor, new_pos)
+        self.entry_features(features, new_pos)
         self.food_or_home_features(features, game_state, successor, my_state, new_pos, dist_to_home, ghost_blocks_home)
                            
         return features
@@ -334,7 +379,7 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
                 if ghost_d_home < dist_to_home:
                     ghost_blocks_home = True
                 #if the ghost is agressive and close we discourage approaching it
-                if dist <= 3: 
+                if dist <= 3 and successor.get_agent_state(self.index).is_pacman: 
                     features['dangerous_ghost_dist'] += (3 - dist)
         return ghost_blocks_home
 
@@ -344,6 +389,11 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
             features['capsule_distance'] = self.get_maze_distance(new_pos, self.target_capsule)
         if len(self.get_capsules(successor)) < len(self.get_capsules(game_state)):
             features['eat_capsule'] = 1
+
+    def entry_features(self, features, new_pos):
+        """Reward going to the entry"""
+        if self.entry is not None:
+            features['entry_distance'] = self.get_maze_distance(new_pos, self.entry)
 
     def food_or_home_features(self, features, game_state, successor, my_state, new_pos, dist_to_home, ghost_blocks_home):
         """Reward going home after collecting 3 pellets, eating food and the distance to the food"""
@@ -370,7 +420,8 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
                 'suicide': -100,
                 'stop': -1000,
                 'capsule_distance': -60,
-                'eat_capsule': 300}
+                'eat_capsule': 300,
+                'entry_distance': -20}
 
 
 class DefensiveReflexAgent(ReflexCaptureAgent):
