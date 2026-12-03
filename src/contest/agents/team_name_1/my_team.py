@@ -203,7 +203,6 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
             return False
 
         dangerous = set()
-        walls = game_state.get_walls()
         for gx, gy in ghosts:
             dangerous.add((gx, gy))
             for near_x, near_y in ((gx + 1, gy), (gx - 1, gy), (gx, gy + 1), (gx, gy - 1)):
@@ -253,7 +252,7 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         active_ghosts = self.active_ghosts(game_state)
         capsules = self.get_capsules(game_state)
 
-        if not active_ghosts or capsules:
+        if not active_ghosts or not capsules:
             return
 
         def dist_to_capsule(capsule):
@@ -261,7 +260,7 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
 
         dist_to_near_ghost = min(self.get_maze_distance(my_pos, g) for g in active_ghosts)
         if dist_to_near_ghost <= self.GHOST_DANGER_RADIUS:
-            reachable_c = [c for c in capsules if dist_to_capsule(c) < min(self.get_maze_distance(g, c) g for g in active_ghosts)]
+            reachable_c = [c for c in capsules if dist_to_capsule(c) < min(self.get_maze_distance(g, c) for g in active_ghosts)]
             if reachable_c:
                 self.target_capsule = min(reachable_c, key=dist_to_capsule)
 
@@ -270,8 +269,6 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         features = util.Counter()
         successor = self.get_successor(game_state, action)
         
-        if action == Directions.STOP:
-                features['stop'] = 1 
         if self.trapped:
             return self.suicide_features(features, game_state, successor, action)
         
@@ -294,7 +291,7 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         else:
             ghosts = self.active_ghosts(successor)
             if ghosts:
-                features['suicide'] = min(self.get_maze_distance(new_pos, g) g for g in ghosts)                   
+                features['suicide'] = min(self.get_maze_distance(new_pos, g) for g in ghosts)                   
         return features
 
     def deposit_features(self, features, game_state, successor):
@@ -401,7 +398,7 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
 
     def update_patrol(self, game_state):
         frontier = self.home_border
-        base_food = get_food_you_are_defending(game_state).as_list()
+        base_food = self.get_food_you_are_defending(game_state).as_list()
         
         #Calculate what area has more food density
         def food_concentration(point):
