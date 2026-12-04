@@ -219,12 +219,21 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         self.blocked_turns = 0
         self.entry = None
         self.entry_turns = 0
+        self.helping = False
 
     def choose_action(self, game_state):
         self.trapped = self.is_trapped(game_state)
         self.update_capsule_target(game_state)
         self.update_entry(game_state)
+        self.helping = self.should_help(game_state)
         return super().choose_action(game_state)
+
+    def should_help(self, game_state):
+        """Help the defender when both enemies are invading and I'm a healthy ghost at home"""
+        me = game_state.get_agent_state(self.index)
+        n_pacmen = sum(e.is_pacman for e in self.get_enemies(game_state))
+        return n_pacmen == 2 and not me.is_pacman and me.scared_timer == 0
+
 
     def update_entry(self, game_state):
         """When an enemy block us all the time, we pick the entry where we get first"""
@@ -342,7 +351,8 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         if action == Directions.STOP: features['stop'] = 1
         if self.trapped:
             return self.suicide_features(features, game_state, successor, action)
-        
+        if self.helping:
+            return self.help_features(features, successor)
         my_state = game_state.get_agent_state(self.index)
         new_pos = successor.get_agent_state(self.index).get_position()
         dist_to_home = self.dist_to_home(new_pos)
@@ -354,6 +364,19 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
         self.food_or_home_features(features, game_state, successor, my_state, new_pos, dist_to_home, ghost_blocks_home)
                            
         return features
+    
+    def help_features(self, features, successor):
+        """Defensive features used while helping the defender"""
+        my_succ = successor.get_agent_state(self.index)
+        new_pos = my_succ.get_position()
+        features['on_defense'] = 0 if my_succ.is_pacman else 1
+        invaders = self.invaders(successor)
+        features['num_invaders'] = len(invaders)
+        if invaders:
+            features['invader_distance'] = min(self.home_distance(new_pos, i) for i in invaders)
+        else:
+            features['home_duty'] = self.dist_to_home(new_pos)
+        return features    
         
     def suicide_features(self, features, game_state, successor, action):
         """We use was_eaten to evaluate whether we've been eated or not, and since suicide has negative weight we reward the position near to ghosts in order to get killed"""
@@ -448,7 +471,10 @@ class OffensiveReflexAgent(ReflexCaptureAgent):
                 'stop': -1000,
                 'capsule_distance': -60,
                 'eat_capsule': 300,
-                'entry_distance': -20}
+                'entry_distance': -20,
+                'on_defense': 100,
+                'num_invaders': -1000,
+                'invader_distance': -10}
 
 
 class DefensiveReflexAgent(ReflexCaptureAgent):
