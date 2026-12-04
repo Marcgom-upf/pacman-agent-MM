@@ -27,6 +27,7 @@ import util
 from capture_agents import CaptureAgent
 from game import Directions
 from util import nearest_point
+from collections import deque
 
 
 #################
@@ -74,7 +75,33 @@ class ReflexCaptureAgent(CaptureAgent):
         #entries of the enemy border that we can step into
         enemy_x = my_x + 1 if self.red else my_x - 1
         self.entries = [(enemy_x, y) for y in range(self.walls.height) if not self.walls[enemy_x][y] and not self.walls[my_x][y]]
- 
+        
+        mid = self.walls.width // 2
+        xs = range(0, mid) if self.red else range(mid, self.walls.width)
+        self.home_cells = set((x, y) for x in xs for y in range(self.walls.height) if not self.walls[x][y])
+        self.home_dist = {c: self.bfs_home(c) for c in self.home_cells}
+
+    def bfs_home(self, start):
+        """Distances from start to every home cell, moving only through home cells"""
+        dist = {start: 0}
+        queue = deque([start])
+        while queue:
+            x, y = queue.popleft()
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nxt = (x + dx, y + dy)
+                if nxt in self.home_cells and nxt not in dist:
+                    dist[nxt] = dist[(x, y)] + 1
+                    queue.append(nxt)
+        return dist
+
+    def home_distance(self, a, b):
+        """Maze distance without trespasing the border"""
+        if a in self.home_dist and b in self.home_dist[a]: # Basically if we can reach b from a without surpassing te border
+            return self.home_dist[a][b]
+        if a not in self.home_cells: # edge case in which a is in enemy side
+            return 999
+        return self.get_maze_distance(a, b)
+
     #Our own helpers
     def get_enemies(self, state):
         return [state.get_agent_state(i) for i in self.get_opponents(state)]
@@ -453,7 +480,7 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
         
         #Calculate what area has more food density
         def food_concentration(point):
-            food_sum = [1 for f in base_food if self.get_maze_distance(point, f) <= self.PATROL_RADIUS]
+            food_sum = [1 for f in base_food if self.home_distance(point, f) <= self.PATROL_RADIUS]
             return sum(food_sum)
 
         points_ranked = sorted(frontier, key=food_concentration, reverse=True)
@@ -465,7 +492,7 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
         self.patrol_idx = self.patrol_idx % len(self.patrol_points)
         my_pos = game_state.get_agent_state(self.index).get_position()
         #if it already checked the point, move to another one
-        if self.get_maze_distance(my_pos, self.patrol_points[self.patrol_idx]) <= 1:
+        if self.home_distance(my_pos, self.patrol_points[self.patrol_idx]) <= 1:
             self.patrol_idx = (self.patrol_idx + 1) % len(self.patrol_points)
         self.patrol_target = self.patrol_points[self.patrol_idx]
 
@@ -475,7 +502,7 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
             self.last_eaten_food = None
             return
         
-        if self.last_eaten_food is not None and self.get_maze_distance(my_pos, self.last_eaten_food) <= 1:
+        if self.last_eaten_food is not None and self.home_distance(my_pos, self.last_eaten_food) <= 1:
             self.last_eaten_food = None
 
         previous = self.get_previous_observation()
@@ -486,7 +513,7 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
         food_now = set(self.get_food_you_are_defending(game_state).as_list())
         eaten = food_before - food_now
         def distance_to_eaten(food):
-            return self.get_maze_distance(my_pos, food)
+            return self.home_distance(my_pos, food)
         if eaten:
             self.last_eaten_food = min(eaten, key=distance_to_eaten)
         
@@ -509,7 +536,7 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
         my_capsules = self.get_capsules_you_are_defending(game_state)
         scared = game_state.get_agent_state(self.index).scared_timer > 0
         if invaders:
-            dists = [self.get_maze_distance(my_pos, i) for i in invaders]
+            dists = [self.home_distance(my_pos, i) for i in invaders]
             if scared:
                 if min(dists) <= 1:
                     features['scared_too_close'] = 1
@@ -518,13 +545,13 @@ class DefensiveReflexAgent(ReflexCaptureAgent):
                 features['invader_distance'] = min(dists)
         
         elif invaders_somewhere and self.last_eaten_food is not None:
-            features['eaten_food_distance'] = self.get_maze_distance(my_pos, self.last_eaten_food)
+            features['eaten_food_distance'] = self.home_distance(my_pos, self.last_eaten_food)
         elif invaders_somewhere and my_capsules:
-            dists = [self.get_maze_distance(my_pos, c) for c in my_capsules]
+            dists = [self.home_distance(my_pos, c) for c in my_capsules]
             features['capsule_distance'] = min(dists)
         # if there are no invaders and you have not selected a target, choose one
         elif self.patrol_target is not None:
-            features['patrol_distance'] = self.get_maze_distance(my_pos, self.patrol_target)
+            features['patrol_distance'] = self.home_distance(my_pos, self.patrol_target)
 
         if scared and self.was_eaten(self.index, game_state, successor):
             features['death_distance'] = 1
